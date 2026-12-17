@@ -1,0 +1,37 @@
+// Portable JIT profile recording: each module's test JVM writes the methods the JIT
+// compiled, with the highest tier each reached, to <module>/build/portable.profile
+// when it exits. Activate it with the portable-profile JDK's home:
+//
+//   ./gradlew -Pportable.profile=<JDK home> :lucene:core:test
+//
+// Gradle 7.6 cannot run on JDK 25, so Gradle and javac keep running on JDK 17; only
+// the test JVMs use the portable-profile JDK.
+
+def portableJdk = propertyOrDefault('portable.profile', null)
+if (portableJdk != null) {
+  // Defaults for Lucene's test options; -P on the command line still wins.
+  [
+    // Outside CI Lucene passes -XX:TieredStopAtLevel=1 to test JVMs, which would cap
+    // every method at tier 1.
+    'tests.jvmargs': '',
+    // JDK 24 and later cannot enable a security manager (JEP 486).
+    'tests.useSecurityManager': 'false',
+    // A failing test does not change what the JIT compiled.
+    'tests.haltonfailure': 'false',
+    // A fixed seed makes the recorded profile reproducible.
+    'tests.seed': 'DEADBEEF',
+  ].each { k, v -> if (!rootProject.hasProperty(k)) rootProject.ext.set(k, v) }
+
+  allprojects {
+    // Runs after defaults-tests.gradle has configured the test tasks.
+    plugins.withType(JavaPlugin) {
+      tasks.withType(Test).configureEach {
+        executable = "${portableJdk}/bin/java"
+        // One test JVM per module, so one profile per module. Forced, because the
+        // gradle.properties that `gradlew localSettings` writes sets tests.jvms.
+        maxParallelForks = 1
+        jvmArgs "-XX:PortableProfileOutput=${project.buildDir}/portable.profile"
+      }
+    }
+  }
+}
