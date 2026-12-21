@@ -1,0 +1,35 @@
+// Class list recording: each module's tests run in one JVM on the given JDK, which writes the classes it loads
+// to <module>/build/test.classlist (-XX:DumpLoadedClassList).
+//
+//   ./gradlew -Pclass.list=<JDK 25 home> :lucene:core:test
+//
+// Gradle 7.6 cannot run on JDK 25, so Gradle and javac stay on the build JDK.
+
+def classListJdk = propertyOrDefault('class.list', null)
+if (classListJdk != null) {
+  // Defaults for Lucene's test options; -P on the command line still wins.
+  [
+    // Outside CI Lucene passes -XX:TieredStopAtLevel=1 to test JVMs.
+    'tests.jvmargs': '',
+    // No -ea/-esa, like the DaCapo workload; the test framework accepts it via -Dtests.asserts=false.
+    'tests.asserts': 'false',
+    // JDK 24 and later cannot enable a security manager (JEP 486).
+    'tests.useSecurityManager': 'false',
+    // Failing tests are ignored.
+    'tests.haltonfailure': 'false',
+    // Fixed seed, so every recording runs the same randomized tests.
+    'tests.seed': 'DEADBEEF',
+  ].each { k, v -> if (!rootProject.hasProperty(k)) rootProject.ext.set(k, v) }
+
+  allprojects {
+    // Runs after defaults-tests.gradle has configured the test tasks.
+    plugins.withType(JavaPlugin) {
+      tasks.withType(Test).configureEach {
+        executable = "${classListJdk}/bin/java"
+        // One test JVM per module; forced, since gradle.properties sets tests.jvms.
+        maxParallelForks = 1
+        jvmArgs "-XX:DumpLoadedClassList=${project.buildDir}/test.classlist"
+      }
+    }
+  }
+}
